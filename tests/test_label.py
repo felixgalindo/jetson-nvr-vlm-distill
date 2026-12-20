@@ -86,7 +86,7 @@ def test_labels_valid_and_invalid_and_resumes(frames: Path, tmp_path: Path) -> N
     records = [json.loads(line) for line in out.read_text().splitlines()]
     assert [r["id"] for r in records] == ["good", "bad"]
     assert records[0]["caption"]["resident"] is True
-    assert "toward the camera" in records[0]["context"]
+    assert "moving down" in records[0]["context"]
     assert "error" in records[1]
     assert "red pickup" in client.calls[0][1]
 
