@@ -18,6 +18,8 @@ repos:
     hooks:
       - id: privacy-guard
         name: privacy guard (no frames, captions, site details)
-        entry: python -m vlm_distill.privacy
-        language: system
+        # Stdlib-only script run by path in pre-commit's own env, so it works
+        # from any shell regardless of which venv is active.
+        entry: python src/vlm_distill/privacy.py
+        language: python
         pass_filenames: true
