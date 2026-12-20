@@ -24,6 +24,10 @@ from vlm_distill.schema import CaptionError, json_schema, parse_caption
 DEFAULT_URL = "http://127.0.0.1:11434"
 
 
+class ModelConfigError(RuntimeError):
+    """The model setup is wrong for every image; stop the run instead of skipping."""
+
+
 class ChatClient(Protocol):
     def chat(self, model: str, prompt: str, image: bytes) -> str: ...
 
@@ -36,6 +40,9 @@ class OllamaClient:
     timeout_s: float = 600.0
     num_ctx: int = 4096
     think: bool = False
+    # A caption is ~150 tokens. The cap turns a runaway generation into a fast,
+    # recorded failure instead of a multi-minute hang.
+    max_tokens: int = 512
 
     def chat(self, model: str, prompt: str, image: bytes) -> str:
         body = {
@@ -43,7 +50,11 @@ class OllamaClient:
             "stream": False,
             "think": self.think,
             "format": json_schema(),
-            "options": {"temperature": 0, "num_ctx": self.num_ctx},
+            "options": {
+                "temperature": 0,
+                "num_ctx": self.num_ctx,
+                "num_predict": self.max_tokens,
+            },
             "messages": [
                 {
                     "role": "user",
@@ -59,7 +70,15 @@ class OllamaClient:
         )
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
             payload: dict[str, Any] = json.load(resp)
-        return str(payload["message"]["content"])
+        message = payload["message"]
+        content = str(message.get("content") or "")
+        if not content.strip() and message.get("thinking"):
+            # Systematic, not per-image: "thinking" builds can ignore think=false.
+            raise ModelConfigError(
+                f"{model} spent its whole token budget reasoning and returned no answer; "
+                "use an instruct build (e.g. qwen3-vl:32b-instruct) or raise max_tokens"
+            )
+        return content
 
 
 def render_prompt(template: str, context: EventContext, household: str) -> str:

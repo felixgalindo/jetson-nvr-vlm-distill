@@ -8,7 +8,14 @@ from typing import Any
 import pytest
 
 from vlm_distill.context import EventContext
-from vlm_distill.label import OllamaClient, done_ids, label_events, main, render_prompt
+from vlm_distill.label import (
+    ModelConfigError,
+    OllamaClient,
+    done_ids,
+    label_events,
+    main,
+    render_prompt,
+)
 
 GOOD = json.dumps(
     {
@@ -149,3 +156,25 @@ def test_cli_end_to_end(frames: Path, tmp_path: Path, monkeypatch: pytest.Monkey
     ]  # fmt: skip
     assert main(argv) == 0
     assert done_ids(out) == {"good"}
+
+
+def test_ollama_client_caps_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_urlopen(req: Any, timeout: float) -> io.BytesIO:
+        captured["body"] = json.loads(req.data)
+        return io.BytesIO(json.dumps({"message": {"content": GOOD}}).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    OllamaClient(max_tokens=256).chat("m", "hi", b"img")
+    assert captured["body"]["options"]["num_predict"] == 256
+
+
+def test_reasoning_only_reply_stops_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = {"message": {"content": "", "thinking": "Let me look at the car..."}}
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda req, timeout: io.BytesIO(json.dumps(reply).encode()),
+    )
+    with pytest.raises(ModelConfigError, match="instruct build"):
+        OllamaClient().chat("qwen3-vl:32b", "hi", b"img")
