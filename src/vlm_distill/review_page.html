@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Review: __TITLE__</title>
+<style>
+:root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5f6b7a; --line:#dde2e8;
+  --accent:#2563eb; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --edit:#7c3aed; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1f26; --ink:#e6e9ee;
+  --muted:#9aa5b4; --line:#2c333d; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24;
+  --bad:#f87171; --edit:#c4b5fd; } }
+* { box-sizing:border-box; }
+body { margin:0; font:14px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); }
+header { position:sticky; top:0; z-index:2; background:var(--card); border-bottom:1px solid var(--line);
+  padding:10px 20px; display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; }
+h1 { font-size:16px; margin:0 12px 0 0; }
+.stats { color:var(--muted); font-variant-numeric:tabular-nums; }
+.filters { display:flex; gap:6px; flex-wrap:wrap; }
+button, select, input, textarea { font:inherit; color:inherit; }
+.filters button, .tool { border:1px solid var(--line); background:var(--card); border-radius:999px;
+  padding:3px 10px; cursor:pointer; }
+.filters button[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:#fff; }
+.spacer { flex:1; }
+main { padding:16px 20px; display:grid; gap:16px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px;
+  display:grid; grid-template-columns:minmax(0,3fr) minmax(300px,2fr); gap:16px; }
+.card.verified { border-color:var(--ok); }
+@media (max-width:900px) { .card { grid-template-columns:1fr; } }
+.media img { width:100%; border-radius:6px; background:#000; cursor:zoom-in; display:block; }
+.media img.zoom { position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain;
+  z-index:5; border-radius:0; cursor:zoom-out; }
+.ctx { color:var(--muted); font:12px/1.4 ui-monospace,monospace; white-space:pre-wrap; margin:8px 0 0; }
+.head { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:baseline; margin-bottom:8px; }
+.id { font:12px ui-monospace,monospace; color:var(--muted); }
+.badge { border-radius:999px; padding:1px 8px; font-size:12px; border:1px solid var(--line); }
+.badge.cat { color:var(--accent); border-color:var(--accent); }
+.badge.err { color:var(--bad); border-color:var(--bad); }
+.row { display:grid; grid-template-columns:120px 1fr; gap:4px 8px; align-items:center; padding:3px 4px;
+  border-radius:4px; }
+.row .name { color:var(--muted); }
+.row.diff { background:color-mix(in srgb, var(--warn) 14%, transparent); }
+.row.edited .name { color:var(--edit); font-weight:600; }
+.row .other { grid-column:2; font-size:12px; color:var(--warn); }
+.row select, .row input[type=number] { width:100%; padding:2px 4px; border:1px solid var(--line);
+  border-radius:4px; background:var(--bg); }
+textarea, .note { width:100%; border:1px solid var(--line); border-radius:4px; background:var(--bg); padding:4px 6px; }
+textarea { min-height:58px; resize:vertical; }
+.verify { margin-top:10px; width:100%; padding:7px; border-radius:6px; border:1px solid var(--ok);
+  background:transparent; color:var(--ok); cursor:pointer; font-weight:600; }
+.verified .verify { background:var(--ok); color:#fff; }
+.raw { margin-top:8px; color:var(--muted); font-size:12px; }
+.raw pre { white-space:pre-wrap; word-break:break-word; }
+.hint { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body data-key="__KEY__">
+<header>
+  <h1>Review: __TITLE__</h1>
+  <span class="stats" id="stats"></span>
+  <div class="filters" id="filters"></div>
+  <select id="category" class="tool" aria-label="Filter by category"></select>
+  <span class="spacer"></span>
+  <span class="hint">Edits save in this browser. Export to keep them.</span>
+  <button class="tool" id="import">Import</button>
+  <button class="tool" id="export">Export JSONL</button>
+  <input type="file" id="file" accept=".jsonl,.json" hidden>
+</header>
+<main id="cards"></main>
+<script type="application/json" id="items">__ITEMS__</script>
+<script type="application/json" id="vocab">__VOCAB__</script>
+<script>
+"use strict";
+const ITEMS = JSON.parse(document.getElementById("items").textContent);
+const VOCAB = JSON.parse(document.getElementById("vocab").textContent);
+const KEY = "vlm-review:" + document.body.dataset.key;
+const BOOLS = new Set(["resident", "person_present", "pet_rule_broken", "unusual"]);
+const BLANK = { object: "other", count: 0, action: "other", location: "other", resident: false,
+  carrier: "none", person_present: false, pet_rule_broken: false, unusual: false, summary: "" };
+const FILTERS = [
+  ["all", "All", () => true],
+  ["todo", "Unverified", (i, e) => !e.verified],
+  ["done", "Verified", (i, e) => e.verified],
+  ["diff", "Disagreements", (i) => (i.diff || []).length > 0],
+  ["invalid", "Invalid", (i) => !i.caption],
+  ["unusual", "Unusual", (i, e) => e.caption.unusual],
+];
+let state = loadState();
+let filter = "all";
+let category = "";
+
+function loadState() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
+}
+function saveState() { localStorage.setItem(KEY, JSON.stringify(state)); renderStats(); }
+function entry(item) {
+  return state[item.id] || { caption: { ...(item.caption || BLANK) }, verified: false, note: "" };
+}
+function update(item, fn) { const e = entry(item); fn(e); state[item.id] = e; saveState(); return e; }
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "text") n.textContent = v; else if (k === "class") n.className = v; else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+function show(v) { return v == null ? "invalid" : String(v); }
+
+function control(item, field, value, onChange) {
+  if (BOOLS.has(field)) {
+    const c = el("input", { type: "checkbox" }); c.checked = value;
+    c.addEventListener("change", () => onChange(c.checked)); return c;
+  }
+  if (field === "count") {
+    const c = el("input", { type: "number", min: "0", max: String(VOCAB.max_count) }); c.value = value;
+    c.addEventListener("change", () => onChange(Math.max(0, Math.min(VOCAB.max_count, parseInt(c.value, 10) || 0))));
+    return c;
+  }
+  const c = el("select");
+  for (const opt of VOCAB[field]) c.append(el("option", { value: opt, text: opt }));
+  c.value = value; c.addEventListener("change", () => onChange(c.value)); return c;
+}
+
+function card(item) {
+  const e = entry(item);
+  const original = item.caption || BLANK;
+  const node = el("article", { class: "card" + (e.verified ? " verified" : "") });
+  node.dataset.id = item.id;
+  const img = el("img", { loading: "lazy", alt: "Frame for event " + item.id });
+  img.src = item.img;
+  img.addEventListener("click", () => img.classList.toggle("zoom"));
+  node.append(el("div", { class: "media" }, img, el("pre", { class: "ctx", text: item.context })));
+
+  const form = el("div");
+  form.append(el("div", { class: "head" },
+    el("span", { class: "id", text: item.id }),
+    el("span", { class: "badge", text: item.model }),
+    item.category ? el("span", { class: "badge cat", text: item.category }) : null,
+    item.error ? el("span", { class: "badge err", text: "invalid: " + item.error }) : null));
+
+  for (const field of VOCAB.fields) {
+    const row = el("label", { class: "row" }, el("span", { class: "name", text: field }));
+    const mark = (v) => row.classList.toggle("edited", v !== original[field]);
+    row.append(control(item, field, e.caption[field], (v) => { update(item, (s) => { s.caption[field] = v; }); mark(v); }));
+    mark(e.caption[field]);
+    if ((item.diff || []).includes(field)) {
+      row.classList.add("diff");
+      row.append(el("span", { class: "other", text: (item.other_model || "other") + ": " + show(item.other && item.other[field]) }));
+    }
+    form.append(row);
+  }
+  const summary = el("textarea", { maxlength: String(VOCAB.max_summary), "aria-label": "summary" });
+  summary.value = e.caption.summary;
+  summary.addEventListener("change", () => update(item, (s) => { s.caption.summary = summary.value.trim(); }));
+  form.append(el("div", { class: "row" }, el("span", { class: "name", text: "summary" })), summary);
+  if (item.other && item.other.summary) {
+    form.append(el("div", { class: "hint", text: (item.other_model || "other") + ": " + item.other.summary }));
+  }
+  const note = el("input", { class: "note", placeholder: "Reviewer note (optional)", "aria-label": "note" });
+  note.value = e.note;
+  note.addEventListener("change", () => update(item, (s) => { s.note = note.value; }));
+  form.append(note);
+
+  const verify = el("button", { class: "verify", type: "button" });
+  const label = (v) => { verify.textContent = v ? "Verified (click to undo)" : "Mark verified"; node.classList.toggle("verified", v); };
+  label(e.verified);
+  verify.addEventListener("click", () => label(update(item, (s) => { s.verified = !s.verified; }).verified));
+  form.append(verify);
+  if (!item.caption) {
+    const raw = el("details", { class: "raw" }, el("summary", { text: "Raw model output" }));
+    raw.append(el("pre", { text: item.raw || "" }));
+    form.append(raw);
+  }
+  node.append(form);
+  return node;
+}
+
+function renderStats() {
+  const done = ITEMS.filter((i) => entry(i).verified).length;
+  const diff = ITEMS.filter((i) => (i.diff || []).length).length;
+  const bad = ITEMS.filter((i) => !i.caption).length;
+  document.getElementById("stats").textContent =
+    `${done}/${ITEMS.length} verified · ${diff} disagreements · ${bad} invalid`;
+}
+function applyFilter() {
+  const test = FILTERS.find((f) => f[0] === filter)[2];
+  for (const node of document.querySelectorAll(".card")) {
+    const item = ITEMS.find((i) => i.id === node.dataset.id);
+    node.hidden = !(test(item, entry(item)) && (!category || item.category === category));
+  }
+  for (const b of document.querySelectorAll("#filters button")) b.setAttribute("aria-pressed", b.dataset.f === filter);
+}
+function renderAll() {
+  const main = document.getElementById("cards");
+  main.replaceChildren(...ITEMS.map(card));
+  renderStats(); applyFilter();
+}
+
+function exportJsonl() {
+  const lines = ITEMS.filter((i) => state[i.id]).map((i) =>
+    JSON.stringify({ id: i.id, caption: state[i.id].caption, verified: state[i.id].verified, note: state[i.id].note }));
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "application/x-ndjson" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: "review-" + document.body.dataset.key.replace(/[^\w.-]+/g, "_") + ".jsonl" });
+  document.body.append(a); a.click(); a.remove();
+}
+function importJsonl(text) {
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const r = JSON.parse(line);
+    if (ITEMS.some((i) => i.id === String(r.id))) {
+      state[String(r.id)] = { caption: { ...BLANK, ...r.caption }, verified: !!r.verified, note: r.note || "" }; n++;
+    }
+  }
+  saveState(); renderAll(); alert(`Imported ${n} reviewed items.`);
+}
+
+const bar = document.getElementById("filters");
+for (const [id, name] of FILTERS) {
+  const b = el("button", { type: "button", text: name }); b.dataset.f = id;
+  b.addEventListener("click", () => { filter = id; applyFilter(); }); bar.append(b);
+}
+const cat = document.getElementById("category");
+cat.append(el("option", { value: "", text: "All categories" }));
+for (const c of [...new Set(ITEMS.map((i) => i.category).filter(Boolean))].sort()) cat.append(el("option", { value: c, text: c }));
+cat.addEventListener("change", () => { category = cat.value; applyFilter(); });
+document.getElementById("export").addEventListener("click", exportJsonl);
+const file = document.getElementById("file");
+document.getElementById("import").addEventListener("click", () => file.click());
+file.addEventListener("change", async () => { if (file.files[0]) importJsonl(await file.files[0].text()); file.value = ""; });
+renderAll();
+</script>
+</body>
+</html>

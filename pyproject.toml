@@ -25,6 +25,7 @@ dev = [
 vlm-distill-check-private = "vlm_distill.privacy:main"
 vlm-distill-sample = "vlm_distill.sampling:main"
 vlm-distill-label = "vlm_distill.label:main"
+vlm-distill-review = "vlm_distill.review:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vlm_distill"]

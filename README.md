@@ -91,10 +91,23 @@ make setup      # .venv, dev tooling, pre-commit hooks
 make check      # lint, strict typing, tests with coverage, privacy guard
 ```
 
+Labeling and review run on the workstation; outputs land in gitignored `labels/` and `data/`:
+
+```bash
+vlm-distill-label --model qwen3-vl:32b-instruct --household prompts/household.local.md \
+    --out labels/teacher.jsonl
+vlm-distill-review labels/teacher.jsonl --compare labels/checker.jsonl   # -> data/review-teacher.html
+```
+
 | Path | Contents |
 |---|---|
 | `src/vlm_distill/schema.py` | Caption schema: parsing raw model output, normalization, validation |
 | `src/vlm_distill/metrics.py` | Field-level accuracy against human labels |
+| `src/vlm_distill/sampling.py` | Stratified event sampler (label × day/night × camera, near-duplicate gap) |
+| `src/vlm_distill/context.py` | Event context for prompts: camera, detector label, duration, motion from the track |
+| `src/vlm_distill/label.py` | Labeler: local Ollama VLM, schema-constrained output, resumable JSONL |
+| `src/vlm_distill/events.py` | Rules mapping a caption to the notification category a homeowner sees |
+| `src/vlm_distill/review.py` | Local review page: frame beside caption, model disagreements highlighted, edits exported as JSONL |
 | `src/vlm_distill/privacy.py` | Guard that blocks frames, captions and site details from git (pre-commit + CI) |
 | `tests/` | pytest suite, ≥90% branch coverage enforced |
 | `docs/design.md` | Architecture, memory budget, labeling and evaluation design |
