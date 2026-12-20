@@ -9,9 +9,11 @@ from pixels alone:
 
 - ``resident``: the subject is a household member or a household vehicle.
 - ``carrier``: the subject is a delivery driver or vehicle, and whose.
+- ``pet_rule_broken``: a household pet is doing something the household's own
+  rules say it shouldn't.
 
-Which people and vehicles count as residents is defined in a local, untracked
-prompt file, never in this repo.
+Which people, vehicles and pets count as residents, and what the pet rules
+are, is defined in a local, untracked prompt file, never in this repo.
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ ACTIONS: frozenset[str] = frozenset(
         "approaching",
         "leaving",
         "delivering_package",
+        "delivering_mail",
         "picking_up_package",
+        "waiting_at_door",
         "walking_past",
         "standing",
         "parking",
@@ -60,6 +64,8 @@ SCORED_FIELDS: tuple[str, ...] = (
     "location",
     "resident",
     "carrier",
+    "person_present",
+    "pet_rule_broken",
     "unusual",
 )
 FIELDS: tuple[str, ...] = (*SCORED_FIELDS, "summary")
@@ -84,6 +90,8 @@ class Caption:
     location: str
     resident: bool
     carrier: str
+    person_present: bool
+    pet_rule_broken: bool
     unusual: bool
     summary: str
 
@@ -104,11 +112,17 @@ class Caption:
             location=_enum(data["location"], LOCATIONS, "location"),
             resident=_bool(data["resident"], "resident"),
             carrier=_enum(data["carrier"], CARRIERS, "carrier"),
+            person_present=_bool(data["person_present"], "person_present"),
+            pet_rule_broken=_bool(data["pet_rule_broken"], "pet_rule_broken"),
             unusual=_bool(data["unusual"], "unusual"),
             summary=_summary(data["summary"]),
         )
         if caption.resident and caption.carrier != "none":
             raise CaptionError("a resident cannot also be a carrier")
+        if caption.object == "person" and caption.count > 0 and not caption.person_present:
+            raise CaptionError("person_present must be true when the subject is a person")
+        if caption.pet_rule_broken and caption.object not in {"dog", "cat"}:
+            raise CaptionError("pet_rule_broken requires a dog or cat subject")
         return caption
 
 
@@ -127,6 +141,8 @@ def json_schema() -> dict[str, Any]:
             "location": enum(LOCATIONS),
             "resident": {"type": "boolean"},
             "carrier": enum(CARRIERS),
+            "person_present": {"type": "boolean"},
+            "pet_rule_broken": {"type": "boolean"},
             "unusual": {"type": "boolean"},
             "summary": {"type": "string", "maxLength": MAX_SUMMARY_CHARS},
         },

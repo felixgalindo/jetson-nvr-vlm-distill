@@ -18,6 +18,8 @@ GOOD = json.dumps(
         "location": "driveway",
         "resident": True,
         "carrier": "none",
+        "person_present": False,
+        "pet_rule_broken": False,
         "unusual": False,
         "summary": "The red pickup pulls into the driveway.",
     }
@@ -125,6 +127,7 @@ def test_ollama_client_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     assert body["options"]["temperature"] == 0
     assert body["format"]["required"][0] == "object"
     assert body["messages"][0]["images"] == ["aW1n"]  # base64 of b"img"
+    assert body["think"] is False
 
 
 def test_cli_end_to_end(frames: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

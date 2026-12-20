@@ -35,11 +35,13 @@ class OllamaClient:
     url: str = DEFAULT_URL
     timeout_s: float = 600.0
     num_ctx: int = 4096
+    think: bool = False
 
     def chat(self, model: str, prompt: str, image: bytes) -> str:
         body = {
             "model": model,
             "stream": False,
+            "think": self.think,
             "format": json_schema(),
             "options": {"temperature": 0, "num_ctx": self.num_ctx},
             "messages": [
@@ -138,6 +140,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--url", default=DEFAULT_URL)
+    parser.add_argument("--think", action="store_true", help="enable model reasoning mode")
     args = parser.parse_args(argv)
 
     by_id = {str(e["id"]): e for e in json.loads(args.events.read_text())}
@@ -149,7 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         events,
         args.frames,
         args.out,
-        client=OllamaClient(url=args.url),
+        client=OllamaClient(url=args.url, think=args.think),
         model=args.model,
         template=args.template.read_text(),
         household=household,

@@ -7,13 +7,29 @@ import pytest
 from vlm_distill.metrics import score
 from vlm_distill.schema import Caption
 
+
+def _cap(**kw: object) -> Caption:
+    base: dict[str, object] = {
+        "object": "person",
+        "count": 1,
+        "action": "standing",
+        "location": "yard",
+        "resident": False,
+        "carrier": "none",
+        "person_present": True,
+        "pet_rule_broken": False,
+        "unusual": False,
+        "summary": "Someone is there.",
+    }
+    base.update(kw)
+    return Caption.from_dict(base)
+
+
 TRUTH = {
-    "a": Caption(
-        "person", 1, "delivering_package", "porch", False, "amazon", False, "Courier at door."
-    ),
-    "b": Caption("car", 1, "parking", "driveway", True, "none", False, "Resident car parks."),
-    "c": Caption("dog", 2, "walking_past", "sidewalk", False, "none", False, "Two dogs walk by."),
-    "d": Caption("person", 1, "standing", "yard", False, "none", True, "Someone lingers at night."),
+    "a": _cap(action="delivering_package", location="porch", carrier="amazon"),
+    "b": _cap(object="car", action="parking", location="driveway", resident=True),
+    "c": _cap(object="dog", count=2, action="walking_past", location="sidewalk"),
+    "d": _cap(unusual=True),
 }
 
 

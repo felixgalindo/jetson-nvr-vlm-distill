@@ -24,6 +24,8 @@ def _valid(**overrides: Any) -> dict[str, Any]:
         "location": "porch",
         "resident": False,
         "carrier": "amazon",
+        "person_present": True,
+        "pet_rule_broken": False,
         "unusual": False,
         "summary": "A courier leaves a box at the front door.",
     }
@@ -40,6 +42,8 @@ def test_parses_bare_json() -> None:
         "porch",
         False,
         "amazon",
+        True,
+        False,
         False,
         "A courier leaves a box at the front door.",
     )
@@ -93,6 +97,9 @@ def test_normalizes_fields(field: str, raw: Any, expected: Any) -> None:
         {"resident": "yes"},
         {"carrier": "dhl_express"},
         {"resident": True},  # carrier is "amazon" in the base case
+        {"person_present": False},  # subject is a person
+        {"pet_rule_broken": True},  # subject is not a pet
+        {"person_present": "sometimes"},
         {"summary": "   "},
         {"summary": 7},
         {"summary": "x" * 201},
@@ -136,3 +143,20 @@ def test_json_schema_matches_caption_fields() -> None:
     assert set(schema["properties"]) == set(FIELDS)
     assert schema["additionalProperties"] is False
     assert schema["properties"]["carrier"]["enum"] == sorted(CARRIERS)
+
+
+def test_pet_rule_and_alone_dog_are_valid() -> None:
+    cap = Caption.from_dict(
+        _valid(
+            object="dog",
+            count=2,
+            action="other",
+            location="yard",
+            carrier="none",
+            resident=True,
+            person_present=False,
+            pet_rule_broken=True,
+        )
+    )
+    assert cap.pet_rule_broken
+    assert not cap.person_present
