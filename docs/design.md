@@ -22,8 +22,9 @@ flowchart TB
         F["Frigate<br/>~3.8 GB resident"] --> D["YOLOv9-s, ONNX Runtime + TensorRT EP"]
         S2["Option B: 2B student, llama.cpp<br/>(only if it fits the ~3 GB left)"]
     end
-    subgraph NX["Orin NX (dedicated VLM host)"]
-        S4["Option A: 4B student, llama.cpp server<br/>OpenAI-compatible API"]
+    subgraph NX["Orin NX 16 GB (dedicated VLM host)"]
+        S4["Option A: 4B student, vLLM (W4A16)<br/>OpenAI-compatible API"]
+        LC["Baseline: same student, llama.cpp (GGUF)"]
     end
     F -- "GenAI request:<br/>snapshot + prompt" --> S4
     F -. "or local" .-> S2
@@ -31,8 +32,22 @@ flowchart TB
 ```
 
 **Option A (primary): split nodes.** Frigate stays on the Nano; the student runs
-on the NX. Neither workload can starve the other, and even an 8 GB NX leaves
-~6 GB for the VLM.
+on the 16 GB NX. Neither workload can starve the other, and the NX has room for
+the 4B student at FP16 (~8 GB of weights, the accuracy reference) as well as the
+4-bit build that is actually deployed.
+
+### Serving runtime
+
+The student is served with **vLLM**, NVIDIA's documented LLM/VLM serving path
+on Jetson Orin, with 4-bit weight-only quantization (W4A16) as NVIDIA recommends
+for Orin NX. The **same student under llama.cpp** (GGUF) is the baseline:
+llama.cpp is the community default on edge devices and the likely runtime for
+the 2B on the Nano. Both expose the OpenAI-compatible API, so the labeler,
+evaluation and Frigate's GenAI integration use one client
+(`vlm-distill-label --api openai`).
+
+TensorRT Edge-LLM is out of scope: it officially targets Jetson Thor, its Orin
+support is experimental, and engine export needs an x86 NVIDIA GPU or a Thor.
 
 **Option B (stretch): co-resident 2B on the Nano.** Measured on the live Nano:
 ~3.0 GB `MemAvailable` with Frigate running, of which the detector process holds
@@ -133,8 +148,11 @@ frames can't inflate accuracy; parse rate is reported separately.
 
 - [ ] Qwen3-VL license terms for publishing a fine-tuned adapter (expected
       Apache 2.0; confirm).
-- [ ] llama.cpp support quality for the Qwen3-VL vision tower on CUDA/Jetson;
-      Ollama with an imported model is the fallback.
-- [ ] How Frigate's GenAI integration reaches a llama.cpp server (OpenAI-compatible
-      provider with a custom base URL).
-- [ ] Orin NX memory variant (8 vs 16 GB) and carrier/cooling.
+- [ ] vLLM build for the NX's JetPack (community reports needed JetPack 6.2.2+
+      on Orin) and its Qwen3-VL support.
+- [ ] W4A16 quantization path for the LoRA-merged student, and how much
+      accuracy it costs (scored against the FP16 student).
+- [ ] llama.cpp baseline: GGUF + vision projector for the merged student.
+- [ ] How Frigate's GenAI integration reaches vLLM (OpenAI-compatible provider
+      with a custom base URL).
+- [x] Orin NX memory variant: 16 GB. Cooling: fan on order.

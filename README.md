@@ -33,7 +33,7 @@ fits on the edge device.
 flowchart LR
     subgraph Edge["Edge (home LAN)"]
         CAM["IP cameras"] --> NVR["Jetson Orin Nano<br/>Frigate + YOLOv9 (TensorRT)"]
-        NVR -- "event snapshot" --> VLM["Jetson Orin NX<br/>distilled student VLM<br/>(llama.cpp)"]
+        NVR -- "event snapshot" --> VLM["Jetson Orin NX<br/>distilled student VLM<br/>(vLLM, 16 GB)"]
         VLM -- "description" --> NVR
         NVR -- "MQTT" --> HA["Home Assistant<br/>notifications"]
     end
@@ -59,7 +59,7 @@ description enriches it when it arrives.
 | 2 | Baseline: score stock students and the teacher on the test set | Workstation | "Before" accuracy |
 | 3 | LoRA fine-tune Qwen3-VL-4B and -2B students | Workstation | Adapters, training curves |
 | 4 | Merge, quantize, re-score (quantization must not erase the gain) | Workstation | "After" accuracy |
-| 5 | Deploy: llama.cpp (CUDA) on Jetson, benchmark beside live Frigate | Orin NX / Nano | Latency, peak memory, power |
+| 5 | Deploy: vLLM (W4A16) on the Orin NX vs llama.cpp baseline, benchmarked beside live Frigate | Orin NX / Nano | Latency, peak memory, power |
 | 6 | Wire into Frigate GenAI + notifications; write-up | Edge | Article, model card |
 
 See [docs/design.md](docs/design.md) for the detailed design, memory budget and
@@ -105,7 +105,7 @@ vlm-distill-review labels/teacher.jsonl --compare labels/checker.jsonl   # -> da
 | `src/vlm_distill/metrics.py` | Field-level accuracy against human labels |
 | `src/vlm_distill/sampling.py` | Stratified event sampler (label × day/night × camera, near-duplicate gap) |
 | `src/vlm_distill/context.py` | Event context for prompts: camera, detector label, duration, motion from the track |
-| `src/vlm_distill/label.py` | Labeler: local Ollama VLM, schema-constrained output, resumable JSONL |
+| `src/vlm_distill/label.py` | Labeler: Ollama or any OpenAI-compatible server (vLLM, llama.cpp), schema-constrained output, resumable JSONL |
 | `src/vlm_distill/events.py` | Rules mapping a caption to the notification category a homeowner sees |
 | `src/vlm_distill/review.py` | Local review page: frame beside caption, model disagreements highlighted, edits exported as JSONL |
 | `src/vlm_distill/privacy.py` | Guard that blocks frames, captions and site details from git (pre-commit + CI) |

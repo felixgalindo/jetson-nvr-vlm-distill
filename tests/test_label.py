@@ -9,8 +9,10 @@ import pytest
 
 from vlm_distill.context import EventContext
 from vlm_distill.label import (
+    API_KEY_ENV,
     ModelConfigError,
     OllamaClient,
+    OpenAIClient,
     done_ids,
     label_events,
     main,
@@ -178,3 +180,111 @@ def test_reasoning_only_reply_stops_the_run(monkeypatch: pytest.MonkeyPatch) -> 
     )
     with pytest.raises(ModelConfigError, match="instruct build"):
         OllamaClient().chat("qwen3-vl:32b", "hi", b"img")
+
+
+def _capture_openai(
+    monkeypatch: pytest.MonkeyPatch, message: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    captured: dict[str, Any] = {}
+
+    def fake_urlopen(req: Any, timeout: float) -> io.BytesIO:
+        captured["url"] = req.full_url
+        captured["headers"] = dict(req.header_items())
+        captured["body"] = json.loads(req.data)
+        reply = {"choices": [{"message": message or {"content": GOOD}}]}
+        return io.BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    return captured
+
+
+def test_openai_client_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = _capture_openai(monkeypatch)
+    assert OpenAIClient(url="http://nx:8000").chat("student", "hi", b"img") == GOOD
+    body = captured["body"]
+    assert captured["url"] == "http://nx:8000/v1/chat/completions"
+    assert "Authorization" not in captured["headers"]
+    assert body["model"] == "student"
+    assert body["temperature"] == 0
+    assert body["max_tokens"] == 512
+    fmt = body["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["schema"]["required"][0] == "object"
+    image, text = body["messages"][0]["content"]
+    assert image == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,aW1n"}}
+    assert text == {"type": "text", "text": "hi"}
+
+
+@pytest.mark.parametrize("url", ["http://nx:8000/", "http://nx:8000/v1", "http://nx:8000/v1/"])
+def test_openai_client_normalizes_base_url(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    captured = _capture_openai(monkeypatch)
+    OpenAIClient(url=url).chat("m", "hi", b"img")
+    assert captured["url"] == "http://nx:8000/v1/chat/completions"
+
+
+def test_openai_client_sends_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = _capture_openai(monkeypatch)
+    OpenAIClient(api_key="k").chat("m", "hi", b"img")
+    assert captured["headers"]["Authorization"] == "Bearer k"
+
+
+@pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
+def test_openai_reasoning_only_reply_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    _capture_openai(monkeypatch, {"content": None, field: "Let me look..."})
+    with pytest.raises(ModelConfigError, match="instruct build"):
+        OpenAIClient().chat("m", "hi", b"img")
+
+
+def test_openai_empty_reply_without_reasoning_is_returned(monkeypatch: pytest.MonkeyPatch) -> None:
+    _capture_openai(monkeypatch, {"content": ""})
+    assert OpenAIClient().chat("m", "hi", b"img") == ""
+
+
+def _cli_args(frames: Path, tmp_path: Path) -> list[str]:
+    events = tmp_path / "events.json"
+    events.write_text(json.dumps([_event("good")]))
+    ids = tmp_path / "ids.txt"
+    ids.write_text("good\n")
+    template = tmp_path / "t.md"
+    template.write_text("{context}")
+    return [
+        "--model", "student", "--events", str(events), "--ids", str(ids),
+        "--frames", str(frames), "--template", str(template),
+        "--out", str(tmp_path / "out.jsonl"),
+    ]  # fmt: skip
+
+
+def test_cli_openai_backend(frames: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[OpenAIClient] = []
+
+    def fake_chat(self: OpenAIClient, model: str, prompt: str, image: bytes) -> str:
+        seen.append(self)
+        return GOOD
+
+    monkeypatch.setattr(OpenAIClient, "chat", fake_chat)
+    monkeypatch.setenv(API_KEY_ENV, "secret")
+    argv = [*_cli_args(frames, tmp_path), "--api", "openai", "--url", "http://nx:8000"]
+    assert main(argv) == 0
+    assert seen[0].url == "http://nx:8000"
+    assert seen[0].api_key == "secret"
+
+
+def test_cli_openai_defaults(frames: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[OpenAIClient] = []
+
+    def fake_chat(self: OpenAIClient, model: str, prompt: str, image: bytes) -> str:
+        seen.append(self)
+        return GOOD
+
+    monkeypatch.setattr(OpenAIClient, "chat", fake_chat)
+    monkeypatch.delenv(API_KEY_ENV, raising=False)
+    assert main([*_cli_args(frames, tmp_path), "--api", "openai"]) == 0
+    assert seen[0].url == "http://127.0.0.1:8000"
+    assert seen[0].api_key is None
+
+
+def test_cli_rejects_think_with_openai(frames: Path, tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        main([*_cli_args(frames, tmp_path), "--api", "openai", "--think"])
