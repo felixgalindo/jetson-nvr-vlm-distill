@@ -1,0 +1,57 @@
+# ------------------------------------------------------------------
+# PRIVACY: camera footage and anything derived from it never leaves
+# this machine. Only code, configs and aggregate results are public.
+# ------------------------------------------------------------------
+
+# Raw and curated frames, video, crops
+data/
+frames/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.mp4
+*.mkv
+*.avi
+!docs/img/**
+
+# Captions and labels describe the household: private, like the pixels
+labels/
+captions/
+*.jsonl
+
+# Per-image outputs (captions, predictions). Aggregate tables are committed.
+results/**/per_image/
+results/**/predictions*
+results/**/captions*
+
+# Model weights, adapters, conversions (published to a model hub, not git)
+models/
+checkpoints/
+adapters/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.onnx
+*.engine
+
+# Secrets and site-specific network details
+.env
+.env.*
+!.env.example
+site/
+
+# Python / tooling
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+.DS_Store
+
+# Test / tool caches
+.coverage
+coverage.xml
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

@@ -1,0 +1,120 @@
+# Design
+
+## 1. Goals and non-goals
+
+**Goals**
+- A student VLM that describes NVR events with measured accuracy close to a
+  32B teacher, running on Jetson beside Frigate without destabilizing it.
+- Every claim backed by a committed, reproducible number.
+
+**Non-goals**
+- A general-purpose VLM. The student is specialized for one task.
+- Replacing the detector. YOLOv9 stays the trigger; the VLM only describes.
+- Cloud inference. Everything runs on the LAN.
+
+## 2. Deployment architecture
+
+Two deployment targets, chosen by memory, not compute.
+
+```mermaid
+flowchart TB
+    subgraph Nano["Orin Nano Super, 8 GB (NVR host)"]
+        F["Frigate<br/>~3.8 GB resident"] --> D["YOLOv9-s, ONNX Runtime + TensorRT EP"]
+        S2["Option B: 2B student, llama.cpp<br/>(only if it fits the ~3 GB left)"]
+    end
+    subgraph NX["Orin NX (dedicated VLM host)"]
+        S4["Option A: 4B student, llama.cpp server<br/>OpenAI-compatible API"]
+    end
+    F -- "GenAI request:<br/>snapshot + prompt" --> S4
+    F -. "or local" .-> S2
+    F -- "MQTT event + description" --> HA["Home Assistant"]
+```
+
+**Option A (primary): split nodes.** Frigate stays on the Nano; the student runs
+on the NX. Neither workload can starve the other, and even an 8 GB NX leaves
+~6 GB for the VLM.
+
+**Option B (stretch): co-resident 2B on the Nano.** Measured on the live Nano:
+~3.0 GB `MemAvailable` with Frigate running, of which the detector process holds
+~2 GB. A 2B student at 4-bit plus a capped image size should fit, but with thin
+margin, so the serving path keeps a memory guard (skip the caption rather than
+risk a lock-up).
+
+### Memory budget (estimates, to be replaced by measurements)
+
+| Component | Stock 3B via Ollama | Squeezed 3B via llama.cpp | 2B student |
+|---|---|---|---|
+| Language model weights | ~1.9 GB (Q4) | ~1.5 GB (Q3) | ~1.1 GB (Q4) |
+| Vision encoder | ~1.3 GB (F16) | ~0.7 GB (Q8) | ~0.5 GB (Q8) |
+| CUDA context + buffers | ~0.5 GB+ | ~0.4 GB | ~0.4 GB |
+| Image tokens / KV | uncapped dynamic resolution | ≤448 px, ctx 1024 | ≤448 px, ctx 1024 |
+| **Peak** | **~4 GB+ (did not fit)** | **~2.6–3.0 GB** | **~2.0–2.3 GB** |
+
+## 3. Data and labeling pipeline
+
+```mermaid
+flowchart LR
+    E["Frigate event snapshots<br/>(300–500, stratified)"] --> T["Teacher<br/>Qwen3-VL-32B"]
+    T --> J{"Checker agrees?<br/>(Gemma, different family)"}
+    J -- "yes" --> TR["Train set"]
+    J -- "no" --> HR["Human review"]
+    HR --> TR
+    E -- "50 held-out frames" --> HT["Human-written labels"] --> TE["Test set"]
+```
+
+- **Different-family checker** so the two models don't share blind spots.
+- **Human-verified test set** so accuracy measures truth, not agreement with
+  the teacher.
+- All of this stays local (`data/`, `labels/` are gitignored).
+
+### Caption schema
+
+Structured output makes accuracy measurable per field instead of by fuzzy text
+similarity. The canonical definition, including normalization and validation,
+is [`src/vlm_distill/schema.py`](../src/vlm_distill/schema.py):
+
+```json
+{
+  "object": "person | car | dog | cat | other",
+  "count": 1,
+  "action": "approaching | leaving | delivering_package | picking_up_package | walking_past | standing | parking | driving_past | other",
+  "location": "driveway | porch | yard | street | sidewalk | garage | other",
+  "unusual": false,
+  "summary": "One sentence suitable for a push notification (max 200 chars)."
+}
+```
+
+Scoring ([`metrics.py`](../src/vlm_distill/metrics.py)): exact match on
+`object`, `count`, `action`, `location`, `unusual`. An unparseable or
+out-of-vocabulary answer counts as wrong on every field, so refusing hard
+frames can't inflate accuracy; parse rate is reported separately.
+
+## 4. Training
+
+- **Method:** sequence-level knowledge distillation (train on teacher-derived,
+  verified captions) with LoRA adapters on the student's language model.
+- **Students:** Qwen3-VL-4B (NX) and Qwen3-VL-2B (Nano).
+- **Hardware:** Apple M3 Max, 128 GB unified memory (PyTorch MPS or mlx-vlm).
+- **Hold-outs:** the 50-frame test set is never seen in training or prompt tuning.
+
+## 5. Evaluation
+
+| Metric | How |
+|---|---|
+| Field accuracy | Exact match per schema field vs human labels; reported per field and overall |
+| Summary quality | Human pairwise preference, student vs teacher, on the test set |
+| Quantization loss | Same eval on the merged F16 model vs the deployed quantized model |
+| Latency | Snapshot-in to description-out, median and p95, on device |
+| Peak memory / CMA | tegrastats timeline joined to request timestamps |
+| Power | tegrastats VDD_IN during sustained load |
+| Co-tenancy | Frigate detector FPS and skipped frames with vs without the VLM |
+
+## 6. Open questions
+
+- [ ] Qwen3-VL license terms for publishing a fine-tuned adapter (expected
+      Apache 2.0; confirm).
+- [ ] llama.cpp support quality for the Qwen3-VL vision tower on CUDA/Jetson;
+      Ollama with an imported model is the fallback.
+- [ ] How Frigate's GenAI integration reaches a llama.cpp server (OpenAI-compatible
+      provider with a custom base URL).
+- [ ] Orin NX memory variant (8 vs 16 GB) and carrier/cooling.
