@@ -1,0 +1,163 @@
+"""Label event frames with a VLM served by Ollama.
+
+Each output line in the JSONL file records the event id, model, raw response
+and either the validated caption or the validation error. Runs are resumable:
+ids already present in the output file are skipped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import sys
+import time
+import urllib.request
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from vlm_distill.context import EventContext, from_frigate
+from vlm_distill.schema import CaptionError, json_schema, parse_caption
+
+DEFAULT_URL = "http://127.0.0.1:11434"
+
+
+class ChatClient(Protocol):
+    def chat(self, model: str, prompt: str, image: bytes) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OllamaClient:
+    """Minimal Ollama ``/api/chat`` client with schema-constrained output."""
+
+    url: str = DEFAULT_URL
+    timeout_s: float = 600.0
+    num_ctx: int = 4096
+
+    def chat(self, model: str, prompt: str, image: bytes) -> str:
+        body = {
+            "model": model,
+            "stream": False,
+            "format": json_schema(),
+            "options": {"temperature": 0, "num_ctx": self.num_ctx},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt,
+                    "images": [base64.b64encode(image).decode("ascii")],
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            f"{self.url}/api/chat",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            payload: dict[str, Any] = json.load(resp)
+        return str(payload["message"]["content"])
+
+
+def render_prompt(template: str, context: EventContext, household: str) -> str:
+    """Fill the prompt template's ``{context}`` and ``{household}`` slots."""
+    return template.replace("{context}", context.as_prompt()).replace(
+        "{household}", household.strip() or "(no household information provided)"
+    )
+
+
+def done_ids(out_path: Path) -> set[str]:
+    if not out_path.exists():
+        return set()
+    ids = set()
+    for line in out_path.read_text().splitlines():
+        if line.strip():
+            ids.add(str(json.loads(line)["id"]))
+    return ids
+
+
+def label_events(
+    events: Iterable[dict[str, Any]],
+    frames_dir: Path,
+    out_path: Path,
+    *,
+    client: ChatClient,
+    model: str,
+    template: str,
+    household: str,
+    limit: int | None = None,
+) -> tuple[int, int]:
+    """Label each event whose frame exists; returns (labeled, invalid)."""
+    skip = done_ids(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    labeled = invalid = 0
+    with out_path.open("a") as out:
+        for event in events:
+            if limit is not None and labeled >= limit:
+                break
+            event_id = str(event["id"])
+            frame = frames_dir / f"{event_id}.jpg"
+            if event_id in skip or not frame.exists():
+                continue
+            context = from_frigate(event)
+            prompt = render_prompt(template, context, household)
+            started = time.monotonic()
+            raw = client.chat(model, prompt, frame.read_bytes())
+            record: dict[str, Any] = {
+                "id": event_id,
+                "model": model,
+                "seconds": round(time.monotonic() - started, 2),
+                "context": context.as_prompt(),
+                "raw": raw,
+            }
+            try:
+                record["caption"] = parse_caption(raw).to_dict()
+            except CaptionError as exc:
+                record["error"] = str(exc)
+                invalid += 1
+            out.write(json.dumps(record) + "\n")
+            out.flush()
+            labeled += 1
+    return labeled, invalid
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="vlm-distill-label", description=__doc__)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--events", type=Path, default=Path("data/events.json"))
+    parser.add_argument("--ids", type=Path, default=Path("data/sample_ids.txt"))
+    parser.add_argument("--frames", type=Path, default=Path("data/frames"))
+    parser.add_argument("--template", type=Path, default=Path("prompts/teacher.md"))
+    parser.add_argument(
+        "--household",
+        type=Path,
+        default=None,
+        help="local, untracked household description (omit for a student-style prompt)",
+    )
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--url", default=DEFAULT_URL)
+    args = parser.parse_args(argv)
+
+    by_id = {str(e["id"]): e for e in json.loads(args.events.read_text())}
+    wanted = [i.strip() for i in args.ids.read_text().splitlines() if i.strip()]
+    events = [by_id[i] for i in wanted if i in by_id]
+    household = args.household.read_text() if args.household else ""
+
+    labeled, invalid = label_events(
+        events,
+        args.frames,
+        args.out,
+        client=OllamaClient(url=args.url),
+        model=args.model,
+        template=args.template.read_text(),
+        household=household,
+        limit=args.limit,
+    )
+    print(f"labeled {labeled} ({invalid} invalid) -> {args.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

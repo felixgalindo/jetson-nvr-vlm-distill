@@ -55,3 +55,6 @@ coverage.xml
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+
+# Household facts for the teacher prompt: private
+*.local.*

@@ -51,6 +51,8 @@ def check_path(path: str) -> list[Finding]:
     blocked = BLOCKED_DIRS.intersection(posix.parts[:-1])
     if blocked:
         findings.append(Finding(path, f"inside private directory {sorted(blocked)[0]}/"))
+    if ".local." in posix.name:
+        findings.append(Finding(path, "local-only file (*.local.*)"))
     return findings
 
 

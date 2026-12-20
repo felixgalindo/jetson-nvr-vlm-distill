@@ -20,6 +20,7 @@ from vlm_distill.privacy import check_path, check_text, main, scan
         "data/README.md",
         "src/labels/x.py",
         "site/cameras.yml",
+        "prompts/household.local.md",
     ],
 )
 def test_blocks_private_paths(path: str) -> None:

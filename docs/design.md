@@ -77,15 +77,35 @@ is [`src/vlm_distill/schema.py`](../src/vlm_distill/schema.py):
 {
   "object": "person | car | dog | cat | other",
   "count": 1,
-  "action": "approaching | leaving | delivering_package | picking_up_package | walking_past | standing | parking | driving_past | other",
-  "location": "driveway | porch | yard | street | sidewalk | garage | other",
+  "action": "approaching | leaving | delivering_package | picking_up_package | walking_past | standing | parking | parked | driving_past | other",
+  "location": "driveway | porch | patio | yard | side_yard | street | sidewalk | garage | other",
+  "resident": true,
+  "carrier": "amazon | ups | fedex | usps | other | none",
   "unusual": false,
   "summary": "One sentence suitable for a push notification (max 200 chars)."
 }
 ```
 
+### Household-specific fields: context distillation
+
+`resident` and `carrier` are what make a fine-tuned student worth having: a
+general model can say "a red pickup pulls in" but cannot know it is *this
+household's* car. The teacher gets a short household description in its prompt
+(a local, gitignored file); the student is trained on the same images and event
+context **without** that description, so it must learn the household from the
+pixels. This is context distillation: knowledge that lived in the teacher's
+prompt ends up in the student's weights.
+
+### Event context
+
+A snapshot can't tell arriving from leaving. Frigate tracks each object's
+normalized path, so every prompt (teacher and student, at training and at
+deployment) carries the camera, detector label, event duration and a
+plain-language motion description such as "moved from the top to the bottom of
+the frame (toward the camera)". See [`context.py`](../src/vlm_distill/context.py).
+
 Scoring ([`metrics.py`](../src/vlm_distill/metrics.py)): exact match on
-`object`, `count`, `action`, `location`, `unusual`. An unparseable or
+`object`, `count`, `action`, `location`, `resident`, `carrier`, `unusual`. An unparseable or
 out-of-vocabulary answer counts as wrong on every field, so refusing hard
 frames can't inflate accuracy; parse rate is reported separately.
 

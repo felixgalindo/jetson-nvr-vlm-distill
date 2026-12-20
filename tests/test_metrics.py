@@ -8,10 +8,12 @@ from vlm_distill.metrics import score
 from vlm_distill.schema import Caption
 
 TRUTH = {
-    "a": Caption("person", 1, "delivering_package", "porch", False, "Courier at the door."),
-    "b": Caption("car", 1, "parking", "driveway", False, "A car parks."),
-    "c": Caption("dog", 2, "walking_past", "sidewalk", False, "Two dogs walk by."),
-    "d": Caption("person", 1, "standing", "yard", True, "Someone stands in the yard at night."),
+    "a": Caption(
+        "person", 1, "delivering_package", "porch", False, "amazon", False, "Courier at door."
+    ),
+    "b": Caption("car", 1, "parking", "driveway", True, "none", False, "Resident car parks."),
+    "c": Caption("dog", 2, "walking_past", "sidewalk", False, "none", False, "Two dogs walk by."),
+    "d": Caption("person", 1, "standing", "yard", False, "none", True, "Someone lingers at night."),
 }
 
 
@@ -72,3 +74,13 @@ def test_missing_prediction_raises() -> None:
 def test_empty_labels_raise() -> None:
     with pytest.raises(ValueError, match="empty"):
         score({}, {})
+
+
+def test_household_fields_are_scored() -> None:
+    preds = {k: _raw(v) for k, v in TRUTH.items()}
+    preds["b"] = _raw(TRUTH["b"], resident=False)  # missed the resident's car
+    preds["a"] = _raw(TRUTH["a"], carrier="ups")  # wrong carrier
+    report = score(TRUTH, preds)
+    assert report.per_field["resident"] == 0.75
+    assert report.per_field["carrier"] == 0.75
+    assert report.all_fields == 0.5

@@ -5,7 +5,15 @@ from typing import Any
 
 import pytest
 
-from vlm_distill.schema import MAX_COUNT, Caption, CaptionError, parse_caption
+from vlm_distill.schema import (
+    CARRIERS,
+    FIELDS,
+    MAX_COUNT,
+    Caption,
+    CaptionError,
+    json_schema,
+    parse_caption,
+)
 
 
 def _valid(**overrides: Any) -> dict[str, Any]:
@@ -14,6 +22,8 @@ def _valid(**overrides: Any) -> dict[str, Any]:
         "count": 1,
         "action": "delivering_package",
         "location": "porch",
+        "resident": False,
+        "carrier": "amazon",
         "unusual": False,
         "summary": "A courier leaves a box at the front door.",
     }
@@ -28,6 +38,8 @@ def test_parses_bare_json() -> None:
         1,
         "delivering_package",
         "porch",
+        False,
+        "amazon",
         False,
         "A courier leaves a box at the front door.",
     )
@@ -78,6 +90,9 @@ def test_normalizes_fields(field: str, raw: Any, expected: Any) -> None:
         {"count": "two"},
         {"unusual": "maybe"},
         {"unusual": 1},
+        {"resident": "yes"},
+        {"carrier": "dhl_express"},
+        {"resident": True},  # carrier is "amazon" in the base case
         {"summary": "   "},
         {"summary": 7},
         {"summary": "x" * 201},
@@ -90,8 +105,8 @@ def test_rejects_invalid_values(overrides: dict[str, Any]) -> None:
 
 def test_reports_all_missing_fields() -> None:
     data = _valid()
-    del data["count"], data["summary"]
-    with pytest.raises(CaptionError, match="count, summary"):
+    del data["count"], data["carrier"], data["summary"]
+    with pytest.raises(CaptionError, match="count, carrier, summary"):
         Caption.from_dict(data)
 
 
@@ -107,3 +122,17 @@ def test_rejects_unparseable_output(text: str) -> None:
 def test_round_trips_through_dict() -> None:
     cap = Caption.from_dict(_valid())
     assert Caption.from_dict(cap.to_dict()) == cap
+
+
+def test_resident_with_no_carrier_is_valid() -> None:
+    cap = Caption.from_dict(_valid(resident=True, carrier="none", action="parking"))
+    assert cap.resident
+    assert cap.carrier == "none"
+
+
+def test_json_schema_matches_caption_fields() -> None:
+    schema = json_schema()
+    assert schema["required"] == list(FIELDS)
+    assert set(schema["properties"]) == set(FIELDS)
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["carrier"]["enum"] == sorted(CARRIERS)
