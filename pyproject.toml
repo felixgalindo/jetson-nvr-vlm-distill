@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "jetson-vlm-distill"
+name = "jetson-nvr-vlm-distill"
 version = "0.1.0"
 description = "Distill a large vision-language model into a small student for NVR event descriptions on NVIDIA Jetson."
 readme = "README.md"

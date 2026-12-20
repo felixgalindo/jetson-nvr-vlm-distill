@@ -1,4 +1,4 @@
-# jetson-vlm-distill
+# jetson-nvr-vlm-distill
 
 Distill a 32B VLM teacher into a 2B–4B student for NVR event descriptions on
 Jetson. Plan and status: [README.md](README.md); design: [docs/design.md](docs/design.md).
