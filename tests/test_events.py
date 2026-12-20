@@ -69,8 +69,36 @@ def _cap(**kw: Any) -> Caption:
             Category.UNUSUAL,
         ),
         (
-            {"object": "person", "person_present": True, "action": "walking_past"},
+            {
+                "object": "person",
+                "person_present": True,
+                "action": "walking_past",
+                "location": "sidewalk",
+            },
             Category.PASSERBY,
+        ),
+        (
+            {
+                "object": "person",
+                "person_present": True,
+                "action": "walking_past",
+                "location": "side_yard",
+            },
+            Category.VISITOR,
+        ),
+        (
+            {"object": "person", "person_present": True, "action": "standing", "location": "patio"},
+            Category.VISITOR,
+        ),
+        (
+            {
+                "object": "person",
+                "person_present": True,
+                "resident": True,
+                "action": "standing",
+                "location": "patio",
+            },
+            Category.OTHER,
         ),
     ],
 )

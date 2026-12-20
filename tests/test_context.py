@@ -13,16 +13,35 @@ from vlm_distill.context import EventContext, describe_motion, from_frigate
         ([(0.5, 0.5), (0.52, 0.51)], "stationary near the center of the frame"),
         (
             [(0.5, 0.1), (0.5, 0.5), (0.5, 0.9)],
-            "moved from the top to the bottom of the frame (toward the camera)",
+            "moved from the top to the bottom of the frame (moving down)",
         ),
         (
             [(0.9, 0.9), (0.1, 0.1)],
-            "moved from the bottom right to the top left of the frame "
-            "(away from the camera, to the left)",
+            "moved from the bottom right to the top left of the frame (moving up, to the left)",
         ),
         (
             [(0.1, 0.5), (0.9, 0.5)],
-            "moved from the middle left to the middle right of the frame (to the right)",
+            "moved from the middle left to the middle right of the frame (moving to the right)",
+        ),
+        (
+            [(0.64, 0.7), (0.45, 0.94), (0.3, 1.0)],
+            "moved from the bottom to the bottom left of the frame "
+            "(moving down, to the left); the track ends at the bottom edge",
+        ),
+        (
+            [(0.5, 0.5), (0.5, 0.0)],
+            "moved from the center to the top of the frame (moving up); "
+            "the track ends at the top edge",
+        ),
+        (
+            [(0.5, 0.5), (0.01, 0.5)],
+            "moved from the center to the middle left of the frame (moving to the left); "
+            "the track ends at the left edge",
+        ),
+        (
+            [(0.5, 0.5), (0.99, 0.5)],
+            "moved from the center to the middle right of the frame (moving to the right); "
+            "the track ends at the right edge",
         ),
     ],
 )
@@ -48,7 +67,7 @@ def test_from_frigate_builds_context() -> None:
     assert ctx.camera == "front_cam"
     assert ctx.detector_label == "car"
     assert ctx.duration_s == pytest.approx(12.4)
-    assert ctx.motion == "moved from the top to the bottom of the frame (toward the camera)"
+    assert ctx.motion == "moved from the top to the bottom of the frame (moving down)"
 
 
 def test_from_frigate_handles_open_events_and_missing_data() -> None:

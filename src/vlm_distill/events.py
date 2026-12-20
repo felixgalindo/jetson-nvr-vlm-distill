@@ -14,6 +14,7 @@ from vlm_distill.schema import Caption
 _VEHICLE_ARRIVING = frozenset({"approaching", "parking"})
 _VEHICLE_STOPPED = frozenset({"parking", "parked"})
 _PETS = frozenset({"dog", "cat"})
+_ON_PROPERTY = frozenset({"driveway", "porch", "patio", "yard", "side_yard", "garage"})
 
 
 class Category(StrEnum):
@@ -27,6 +28,7 @@ class Category(StrEnum):
     PET_WANTS_IN = "pet_wants_in"
     PETS_OUT_ALONE = "pets_out_alone"
     PETS_WITH_PERSON = "pets_with_person"
+    VISITOR = "visitor"
     PASSERBY = "passerby"
     OTHER = "other"
 
@@ -60,6 +62,9 @@ def categorize(c: Caption) -> Category:
         if c.action == "waiting_at_door":
             return Category.PET_WANTS_IN
         return Category.PETS_WITH_PERSON if c.person_present else Category.PETS_OUT_ALONE
+    if c.object == "person" and not c.resident and c.location in _ON_PROPERTY:
+        # Someone on the property is a visitor even if just walking through.
+        return Category.VISITOR
     if c.action in {"walking_past", "driving_past"}:
         return Category.PASSERBY
     return Category.OTHER
